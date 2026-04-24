@@ -10,11 +10,15 @@ exec > >(tee /var/log/rke2-init.log) 2>&1
 echo "========== RKE2 Control Plane Init Started: $(date) =========="
 
 # -------------------------------------------------------------------
-# System Preparation
+# Step 1: System Preparation
 # -------------------------------------------------------------------
+echo "[INFO] Preparing system..."
+
+# Disable swap
 swapoff -a
 sed -i '/swap/d' /etc/fstab
 
+# Load required kernel modules
 cat > /etc/modules-load.d/rke2.conf <<EOF
 br_netfilter
 overlay
@@ -22,6 +26,7 @@ EOF
 modprobe br_netfilter
 modprobe overlay
 
+# Set required sysctl parameters
 cat > /etc/sysctl.d/99-rke2.conf <<EOF
 net.bridge.bridge-nf-call-iptables  = 1
 net.bridge.bridge-nf-call-ip6tables = 1
@@ -29,28 +34,58 @@ net.ipv4.ip_forward                 = 1
 EOF
 sysctl --system > /dev/null 2>&1
 
+# Disable firewall if present
 if command -v ufw &> /dev/null; then
   ufw disable 2>/dev/null || true
 fi
 
 # -------------------------------------------------------------------
-# Install RKE2 Server
+# Step 2: Update and Install System Packages
 # -------------------------------------------------------------------
-%{ if rke2_version != "" ~}
-curl -sfL https://get.rke2.io | INSTALL_RKE2_VERSION="${rke2_version}" sh -
-%{ else ~}
-curl -sfL https://get.rke2.io | sh -
-%{ endif ~}
+echo "[INFO] Updating system packages..."
+export DEBIAN_FRONTEND=noninteractive
+
+apt-get update -y
+apt-get upgrade -y
+apt-get install -y \
+  curl \
+  wget \
+  apt-transport-https \
+  ca-certificates \
+  gnupg \
+  lsb-release \
+  jq \
+  net-tools \
+  nfs-common \
+  open-iscsi
+
+# Enable and start iscsid (required for Longhorn and some CSI drivers)
+systemctl enable iscsid
+systemctl start iscsid
 
 # -------------------------------------------------------------------
-# Write RKE2 Configuration (single write, no appending)
+# Step 3: Write RKE2 Configuration (BEFORE install)
 # -------------------------------------------------------------------
+echo "[INFO] Writing RKE2 server configuration..."
+
 mkdir -p /etc/rancher/rke2
+
+# Auto-discover instance IPs from EC2 metadata (IMDSv2)
+IMDS_TOKEN=$(curl -s -X PUT "http://169.254.169.254/latest/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 21600")
+PRIVATE_IP=$(curl -s -H "X-aws-ec2-metadata-token: $IMDS_TOKEN" http://169.254.169.254/latest/meta-data/local-ipv4)
+PUBLIC_IP=$(curl -s -H "X-aws-ec2-metadata-token: $IMDS_TOKEN" http://169.254.169.254/latest/meta-data/public-ipv4 || echo "")
+
+echo "[INFO] Private IP: $PRIVATE_IP"
+echo "[INFO] Public IP:  $PUBLIC_IP"
 
 cat > /etc/rancher/rke2/config.yaml <<EOF
 token: ${rke2_token}
 tls-san:
+  - $PRIVATE_IP
+  - $PUBLIC_IP
+%{ if tls_san != "" ~}
   - ${tls_san}
+%{ endif ~}
 cloud-provider-name: external
 disable-cloud-controller: true
 node-label:
@@ -59,15 +94,35 @@ kubelet-arg:
   - "cloud-provider=external"
 EOF
 
+echo "[INFO] RKE2 config written:"
+cat /etc/rancher/rke2/config.yaml
+
 # -------------------------------------------------------------------
-# Enable and Start RKE2 Server
+# Step 4: Install RKE2 Server
 # -------------------------------------------------------------------
+echo "[INFO] Installing RKE2 server..."
+
+%{ if rke2_version != "" ~}
+curl -sfL https://get.rke2.io | INSTALL_RKE2_VERSION="${rke2_version}" sh -
+%{ else ~}
+curl -sfL https://get.rke2.io | sh -
+%{ endif ~}
+
+echo "[OK] RKE2 server installed"
+
+# -------------------------------------------------------------------
+# Step 5: Enable and Start RKE2 Server
+# -------------------------------------------------------------------
+echo "[INFO] Enabling and starting RKE2 server..."
+
 systemctl enable rke2-server.service
 systemctl start rke2-server.service
 
 # -------------------------------------------------------------------
-# Wait for node to be ready
+# Step 6: Wait for node to be ready
 # -------------------------------------------------------------------
+echo "[INFO] Waiting for RKE2 to initialize (this may take 2-5 minutes)..."
+
 KUBECTL="/var/lib/rancher/rke2/bin/kubectl"
 KUBECONFIG="/etc/rancher/rke2/rke2.yaml"
 
@@ -75,22 +130,30 @@ for i in $(seq 1 60); do
   if [[ -f "$KUBECONFIG" ]] && $KUBECTL --kubeconfig "$KUBECONFIG" get nodes &>/dev/null; then
     NODE_STATUS=$($KUBECTL --kubeconfig "$KUBECONFIG" get nodes -o jsonpath='{.items[*].status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || echo "")
     if echo "$NODE_STATUS" | grep -q "True"; then
-      echo "Node is ready!"
+      echo "[OK] Control plane node is ready!"
       break
     fi
+  fi
+  if [[ $i -eq 60 ]]; then
+    echo "[WARN] Timed out waiting for node. Check: journalctl -u rke2-server -f"
+    break
   fi
   echo "Waiting for node... ($i/60)"
   sleep 10
 done
 
 # -------------------------------------------------------------------
-# Setup kubectl access
+# Step 7: Setup kubectl access
 # -------------------------------------------------------------------
+echo "[INFO] Setting up kubectl access..."
+
 ln -sf /var/lib/rancher/rke2/bin/kubectl /usr/local/bin/kubectl
 
+# Setup kubeconfig for root
 mkdir -p /root/.kube
 cp /etc/rancher/rke2/rke2.yaml /root/.kube/config
 
+# Setup kubeconfig for ubuntu user
 if id "ubuntu" &>/dev/null; then
   mkdir -p /home/ubuntu/.kube
   cp /etc/rancher/rke2/rke2.yaml /home/ubuntu/.kube/config
@@ -103,5 +166,7 @@ alias k=kubectl
 BASHEOF
   fi
 fi
+
+echo "[OK] kubectl configured"
 
 echo "========== RKE2 Control Plane Init Complete: $(date) =========="
