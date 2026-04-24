@@ -20,7 +20,10 @@ resource "aws_security_group" "rke2_cluster" {
   }
 }
 
-# Allow all traffic between cluster nodes
+# Allow all traffic between cluster nodes.
+# This intentionally covers all RKE2 inter-node requirements and CNI-specific
+# ports, including Cilium health/tunnel ports (ICMP 8/0, TCP 4240, UDP 8472,
+# UDP 51871) as documented in RKE2 requirements.
 resource "aws_security_group_rule" "cluster_internal" {
   type                     = "ingress"
   from_port                = 0
@@ -150,6 +153,18 @@ resource "aws_security_group_rule" "agent_nodeport" {
   cidr_blocks       = var.nodeport_access_cidrs
   security_group_id = aws_security_group.rke2_agent.id
   description       = "NodePort services"
+}
+
+# NodePort UDP services (30000-32767) - optional, from specified CIDRs
+resource "aws_security_group_rule" "agent_nodeport_udp" {
+  count             = length(var.nodeport_access_cidrs) > 0 ? 1 : 0
+  type              = "ingress"
+  from_port         = 30000
+  to_port           = 32767
+  protocol          = "udp"
+  cidr_blocks       = var.nodeport_access_cidrs
+  security_group_id = aws_security_group.rke2_agent.id
+  description       = "NodePort UDP services"
 }
 
 # Allow all egress for agents

@@ -3,6 +3,9 @@
 # RKE2 Worker (Agent) Node Init Script
 # This script is rendered via Terraform templatefile() and passed as user_data.
 # All variables are injected at plan/apply time — no CLI argument parsing needed.
+#
+# CNI:        Cilium (managed by server, agent inherits)
+# kube-proxy: Disabled on server side when using Cilium eBPF replacement
 ################################################################################
 set -euo pipefail
 
@@ -78,6 +81,9 @@ node-label:
 kubelet-arg:
   - "cloud-provider=external"
 EOF
+
+echo "[INFO] RKE2 agent config written:"
+cat /etc/rancher/rke2/config.yaml
 
 # -------------------------------------------------------------------
 # Step 4: Wait for Control Plane to be ready

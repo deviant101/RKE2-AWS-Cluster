@@ -55,13 +55,14 @@ module "vpc" {
 # Security Groups Module
 # -------------------------------------------------------------------
 module "security_groups" {
-  source           = "./modules/security-groups"
-  cluster_name     = var.cluster_name
-  vpc_id           = module.vpc.vpc_id
-  vpc_cidr         = module.vpc.vpc_cidr_block
-  api_access_cidrs = var.api_access_cidrs
-  ssh_access_cidrs = var.ssh_access_cidrs
-  tags             = local.common_tags
+  source                = "./modules/security-groups"
+  cluster_name          = var.cluster_name
+  vpc_id                = module.vpc.vpc_id
+  vpc_cidr              = module.vpc.vpc_cidr_block
+  api_access_cidrs      = var.api_access_cidrs
+  ssh_access_cidrs      = var.ssh_access_cidrs
+  nodeport_access_cidrs = var.nodeport_access_cidrs
+  tags                  = local.common_tags
 }
 
 # -------------------------------------------------------------------
@@ -101,7 +102,7 @@ module "compute" {
   ]
 
   # Networking — master gets its own subnet, workers share 2 subnets
-  server_subnet_id = module.vpc.public_subnet_ids[0]
+  server_subnet_id  = module.vpc.public_subnet_ids[0]
   worker_subnet_ids = slice(module.vpc.public_subnet_ids, 1, 3)
 
   # RKE2 configuration (passed to templatefile in user_data)

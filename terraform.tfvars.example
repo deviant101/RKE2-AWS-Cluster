@@ -26,6 +26,10 @@ ssh_access_cidrs    = ["0.0.0.0/0"] # Restrict to your IP in production!
 # Kubernetes API access
 api_access_cidrs = ["0.0.0.0/0"] # Restrict to your IP in production!
 
+# NodePort service access (optional). Empty list keeps NodePort closed from
+# external CIDRs while inter-node traffic still works via the cluster SG.
+# nodeport_access_cidrs = ["0.0.0.0/0"]
+
 # RKE2
 # rke2_token   = ""  # Leave empty to auto-generate
 # rke2_version = ""  # Leave empty for latest stable

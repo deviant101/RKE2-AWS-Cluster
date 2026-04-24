@@ -66,6 +66,11 @@ variable "api_access_cidrs" {
   type        = list(string)
   default     = ["0.0.0.0/0"]
 }
+variable "nodeport_access_cidrs" {
+  description = "CIDRs allowed to access NodePort services (TCP/UDP 30000-32767). Empty list disables NodePort ingress rules."
+  type        = list(string)
+  default     = ["0.0.0.0/0"]
+}
 variable "rke2_token" {
   description = "Pre-shared token for RKE2 cluster. If empty, one will be generated."
   type        = string

@@ -3,6 +3,9 @@
 # RKE2 Control Plane (Master) Node Init Script
 # This script is rendered via Terraform templatefile() and passed as user_data.
 # All variables are injected at plan/apply time — no CLI argument parsing needed.
+#
+# CNI:        Cilium (replaces default Canal)
+# kube-proxy: Disabled (Cilium eBPF kube-proxy replacement)
 ################################################################################
 set -euo pipefail
 
@@ -86,6 +89,8 @@ tls-san:
 %{ if tls_san != "" ~}
   - ${tls_san}
 %{ endif ~}
+cni: cilium
+disable-kube-proxy: true
 cloud-provider-name: external
 disable-cloud-controller: true
 node-label:
@@ -98,7 +103,35 @@ echo "[INFO] RKE2 config written:"
 cat /etc/rancher/rke2/config.yaml
 
 # -------------------------------------------------------------------
-# Step 4: Install RKE2 Server
+# Step 4: Write Cilium HelmChartConfig (kube-proxy replacement)
+# Ref: https://docs.rke2.io/networking/basic_network_options
+# -------------------------------------------------------------------
+echo "[INFO] Writing Cilium HelmChartConfig..."
+
+mkdir -p /var/lib/rancher/rke2/server/manifests
+
+cat > /var/lib/rancher/rke2/server/manifests/rke2-cilium-config.yaml <<EOF
+---
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: rke2-cilium
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    kubeProxyReplacement: true
+    k8sServiceHost: "localhost"
+    k8sServicePort: "6443"
+    hubble:
+      enabled: true
+      relay:
+        enabled: true
+EOF
+
+echo "[INFO] Cilium HelmChartConfig written"
+
+# -------------------------------------------------------------------
+# Step 5: Install RKE2 Server
 # -------------------------------------------------------------------
 echo "[INFO] Installing RKE2 server..."
 
@@ -111,7 +144,7 @@ curl -sfL https://get.rke2.io | sh -
 echo "[OK] RKE2 server installed"
 
 # -------------------------------------------------------------------
-# Step 5: Enable and Start RKE2 Server
+# Step 6: Enable and Start RKE2 Server
 # -------------------------------------------------------------------
 echo "[INFO] Enabling and starting RKE2 server..."
 
@@ -119,7 +152,7 @@ systemctl enable rke2-server.service
 systemctl start rke2-server.service
 
 # -------------------------------------------------------------------
-# Step 6: Wait for node to be ready
+# Step 7: Wait for node to be ready
 # -------------------------------------------------------------------
 echo "[INFO] Waiting for RKE2 to initialize (this may take 2-5 minutes)..."
 
@@ -143,7 +176,7 @@ for i in $(seq 1 60); do
 done
 
 # -------------------------------------------------------------------
-# Step 7: Setup kubectl access
+# Step 8: Setup kubectl access
 # -------------------------------------------------------------------
 echo "[INFO] Setting up kubectl access..."
 
