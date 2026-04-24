@@ -1,0 +1,33 @@
+################################################################################
+# Example tfvars file - copy to terraform.tfvars and customize
+################################################################################
+
+aws_region   = "us-east-1"
+environment  = "dev"
+cluster_name = "rke2-cluster"
+
+# VPC
+vpc_cidr           = "10.0.0.0/16"
+enable_nat_gateway = false
+
+# Control plane (master) node
+server_instance_type = "t3.medium"
+server_volume_size   = 50
+
+# Worker nodes (flexible count)
+worker_count         = 2
+worker_instance_type = "t3.medium"
+worker_volume_size   = 50
+
+# SSH access
+ssh_public_key_path = "~/.ssh/id_rsa.pub"
+ssh_access_cidrs    = ["0.0.0.0/0"] # Restrict to your IP in production!
+
+# Kubernetes API access
+api_access_cidrs = ["0.0.0.0/0"] # Restrict to your IP in production!
+
+# RKE2
+# rke2_token   = ""  # Leave empty to auto-generate
+# rke2_version = ""  # Leave empty for latest stable
+# tls_san      = ""  # Set to public IP/DNS for external API access
+# ami_id       = ""  # Leave empty for latest Ubuntu 22.04
