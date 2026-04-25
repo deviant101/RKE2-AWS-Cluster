@@ -79,6 +79,16 @@ variable "tls_san" {
   description = "Additional TLS SAN for the control plane (typically the public IP or DNS)"
   type        = string
 }
+variable "aws_ccm_enabled" {
+  description = "Enable deployment of AWS Cloud Controller Manager (external CCM)."
+  type        = bool
+  default     = true
+}
+variable "aws_ccm_version" {
+  description = "Image tag for aws-cloud-controller-manager."
+  type        = string
+  default     = "v1.34.0"
+}
 variable "tags" {
   description = "Additional tags for all resources"
   type        = map(string)

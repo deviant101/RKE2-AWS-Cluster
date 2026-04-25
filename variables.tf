@@ -71,6 +71,16 @@ variable "nodeport_access_cidrs" {
   type        = list(string)
   default     = ["0.0.0.0/0"]
 }
+variable "aws_ccm_enabled" {
+  description = "Enable deployment of AWS Cloud Controller Manager (external CCM) via RKE2 manifests."
+  type        = bool
+  default     = true
+}
+variable "aws_ccm_version" {
+  description = "Image tag for aws-cloud-controller-manager. Should match your Kubernetes minor version (e.g. v1.34.0 for Kubernetes v1.34.x)."
+  type        = string
+  default     = "v1.34.0"
+}
 variable "rke2_token" {
   description = "Pre-shared token for RKE2 cluster. If empty, one will be generated."
   type        = string

@@ -106,9 +106,11 @@ module "compute" {
   worker_subnet_ids = slice(module.vpc.public_subnet_ids, 1, 3)
 
   # RKE2 configuration (passed to templatefile in user_data)
-  rke2_version = var.rke2_version
-  rke2_token   = local.rke2_token
-  tls_san      = var.tls_san
+  rke2_version    = var.rke2_version
+  rke2_token      = local.rke2_token
+  tls_san         = var.tls_san
+  aws_ccm_enabled = var.aws_ccm_enabled
+  aws_ccm_version = var.aws_ccm_version
 
   # SSH
   ssh_public_key = file(pathexpand(var.ssh_public_key_path))

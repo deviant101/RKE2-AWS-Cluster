@@ -6,6 +6,7 @@
 #
 # CNI:        Cilium (replaces default Canal)
 # kube-proxy: Disabled (Cilium eBPF kube-proxy replacement)
+# CCM:        AWS external cloud-controller-manager (via Helm AddOn)
 ################################################################################
 set -euo pipefail
 
@@ -77,9 +78,13 @@ mkdir -p /etc/rancher/rke2
 IMDS_TOKEN=$(curl -s -X PUT "http://169.254.169.254/latest/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 21600")
 PRIVATE_IP=$(curl -s -H "X-aws-ec2-metadata-token: $IMDS_TOKEN" http://169.254.169.254/latest/meta-data/local-ipv4)
 PUBLIC_IP=$(curl -s -H "X-aws-ec2-metadata-token: $IMDS_TOKEN" http://169.254.169.254/latest/meta-data/public-ipv4 || echo "")
+INSTANCE_ID=$(curl -s -H "X-aws-ec2-metadata-token: $IMDS_TOKEN" http://169.254.169.254/latest/meta-data/instance-id)
+AZ=$(curl -s -H "X-aws-ec2-metadata-token: $IMDS_TOKEN" http://169.254.169.254/latest/meta-data/placement/availability-zone)
+PROVIDER_ID="aws:///$AZ/$INSTANCE_ID"
 
 echo "[INFO] Private IP: $PRIVATE_IP"
 echo "[INFO] Public IP:  $PUBLIC_IP"
+echo "[INFO] ProviderID: $PROVIDER_ID"
 
 cat > /etc/rancher/rke2/config.yaml <<EOF
 token: ${rke2_token}
@@ -97,6 +102,7 @@ node-label:
   - "cluster-name=${cluster_name}"
 kubelet-arg:
   - "cloud-provider=external"
+  - "provider-id=$PROVIDER_ID"
 EOF
 
 echo "[INFO] RKE2 config written:"
@@ -131,7 +137,66 @@ EOF
 echo "[INFO] Cilium HelmChartConfig written"
 
 # -------------------------------------------------------------------
-# Step 5: Install RKE2 Server
+# Step 5: Write AWS CCM Helm AddOns (optional)
+# Ref:
+# - https://cloud-provider-aws.sigs.k8s.io/getting_started/
+# - https://cloud-provider-aws.sigs.k8s.io/prerequisites/
+# - https://github.com/kubernetes/cloud-provider-aws/tree/master/charts/aws-cloud-controller-manager
+# -------------------------------------------------------------------
+%{ if aws_ccm_enabled ~}
+echo "[INFO] Writing AWS Cloud Controller Manager Helm AddOns..."
+
+cat > /var/lib/rancher/rke2/server/manifests/aws-cloud-controller-manager-chart.yaml <<'EOF'
+---
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: aws-cloud-controller-manager
+  namespace: kube-system
+spec:
+  bootstrap: true
+  repo: https://kubernetes.github.io/cloud-provider-aws
+  chart: aws-cloud-controller-manager
+  targetNamespace: kube-system
+EOF
+
+cat > /var/lib/rancher/rke2/server/manifests/aws-cloud-controller-manager-config.yaml <<EOF
+---
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: aws-cloud-controller-manager
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    hostNetworking: true
+    nodeSelector:
+      node-role.kubernetes.io/control-plane: "true"
+    tolerations:
+      - key: node.cloudprovider.kubernetes.io/uninitialized
+        value: "true"
+        effect: NoSchedule
+      - key: node-role.kubernetes.io/control-plane
+        effect: NoSchedule
+      - key: node-role.kubernetes.io/master
+        effect: NoSchedule
+    args:
+      - --configure-cloud-routes=false
+      - --cluster-name=${cluster_name}
+      - --leader-elect=true
+      - --v=2
+      - --cloud-provider=aws
+    image:
+      tag: ${aws_ccm_version}
+EOF
+
+echo "[INFO] AWS CCM Helm AddOns written (image tag: ${aws_ccm_version})"
+%{ else ~}
+echo "[INFO] AWS CCM deployment is disabled (aws_ccm_enabled=false)"
+%{ endif ~}
+
+# -------------------------------------------------------------------
+# Step 6: Install RKE2 Server
 # -------------------------------------------------------------------
 echo "[INFO] Installing RKE2 server..."
 
@@ -144,7 +209,7 @@ curl -sfL https://get.rke2.io | sh -
 echo "[OK] RKE2 server installed"
 
 # -------------------------------------------------------------------
-# Step 6: Enable and Start RKE2 Server
+# Step 7: Enable and Start RKE2 Server
 # -------------------------------------------------------------------
 echo "[INFO] Enabling and starting RKE2 server..."
 
@@ -152,7 +217,7 @@ systemctl enable rke2-server.service
 systemctl start rke2-server.service
 
 # -------------------------------------------------------------------
-# Step 7: Wait for node to be ready
+# Step 8: Wait for node to be ready
 # -------------------------------------------------------------------
 echo "[INFO] Waiting for RKE2 to initialize (this may take 2-5 minutes)..."
 
@@ -176,7 +241,7 @@ for i in $(seq 1 60); do
 done
 
 # -------------------------------------------------------------------
-# Step 8: Setup kubectl access
+# Step 9: Setup kubectl access
 # -------------------------------------------------------------------
 echo "[INFO] Setting up kubectl access..."
 

@@ -44,10 +44,12 @@ resource "aws_instance" "control_plane" {
   })
   source_dest_check = false
   user_data = base64encode(templatefile("${path.module}/../../scripts/control-plane-init.sh", {
-    rke2_version = var.rke2_version
-    rke2_token   = var.rke2_token
-    cluster_name = var.cluster_name
-    tls_san      = var.tls_san
+    rke2_version    = var.rke2_version
+    rke2_token      = var.rke2_token
+    cluster_name    = var.cluster_name
+    tls_san         = var.tls_san
+    aws_ccm_enabled = var.aws_ccm_enabled
+    aws_ccm_version = var.aws_ccm_version
   }))
   lifecycle {
     ignore_changes = [ami, user_data]

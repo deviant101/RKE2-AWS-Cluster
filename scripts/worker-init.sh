@@ -73,6 +73,14 @@ echo "[INFO] Writing RKE2 agent configuration..."
 
 mkdir -p /etc/rancher/rke2
 
+# Auto-discover instance identity from EC2 metadata (IMDSv2)
+IMDS_TOKEN=$(curl -s -X PUT "http://169.254.169.254/latest/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 21600")
+INSTANCE_ID=$(curl -s -H "X-aws-ec2-metadata-token: $IMDS_TOKEN" http://169.254.169.254/latest/meta-data/instance-id)
+AZ=$(curl -s -H "X-aws-ec2-metadata-token: $IMDS_TOKEN" http://169.254.169.254/latest/meta-data/placement/availability-zone)
+PROVIDER_ID="aws:///$AZ/$INSTANCE_ID"
+
+echo "[INFO] ProviderID: $PROVIDER_ID"
+
 cat > /etc/rancher/rke2/config.yaml <<EOF
 server: https://${server_ip}:9345
 token: ${rke2_token}
@@ -80,6 +88,7 @@ node-label:
   - "cluster-name=${cluster_name}"
 kubelet-arg:
   - "cloud-provider=external"
+  - "provider-id=$PROVIDER_ID"
 EOF
 
 echo "[INFO] RKE2 agent config written:"

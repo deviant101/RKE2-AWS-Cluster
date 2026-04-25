@@ -1,6 +1,6 @@
 # RKE2 Cluster on AWS EC2
 
-Production-ready 3-node RKE2 Kubernetes cluster on AWS EC2 with modular Terraform infrastructure.
+Simple 3-node RKE2 Kubernetes cluster on AWS EC2 — 1 control plane (master) + 2 workers — with modular Terraform infrastructure.
 
 ## Architecture
 ```
@@ -12,15 +12,13 @@ Production-ready 3-node RKE2 Kubernetes cluster on AWS EC2 with modular Terrafor
 │  │  (AZ-a)          │ │  (AZ-b)          │ │  (AZ-c)          │    │
 │  │                  │ │                  │ │                  │    │
 │  │ ┌──────────────┐ │ │ ┌──────────────┐ │ │ ┌──────────────┐ │    │
-│  │ │  RKE2 Server │ │ │ │  RKE2 Server │ │ │ │  RKE2 Server │ │    │
-│  │ │  Node 1      │ │ │ │  Node 2      │ │ │ │  Node 3      │ │    │
-│  │ │  (etcd+cp)   │ │ │ │  (etcd+cp)   │ │ │ │  (etcd+cp)   │ │    │
+│  │ │ Control Plane│ │ │ │   Worker 1   │ │ │ │   Worker 2   │ │    │
+│  │ │   (master)   │ │ │ │              │ │ │ │              │ │    │
 │  │ └──────────────┘ │ │ └──────────────┘ │ │ └──────────────┘ │    │
 │  └──────────────────┘ └──────────────────┘ └──────────────────┘    │
 │                                                                     │
 │  ┌──────────────────┐ ┌──────────────────┐ ┌──────────────────┐    │
 │  │ Private Subnet 1 │ │ Private Subnet 2 │ │ Private Subnet 3 │    │
-│  │  (AZ-a)          │ │  (AZ-b)          │ │  (AZ-c)          │    │
 │  └──────────────────┘ └──────────────────┘ └──────────────────┘    │
 │                                                                     │
 └─────────────────────────────────────────────────────────────────────┘
@@ -31,41 +29,80 @@ Production-ready 3-node RKE2 Kubernetes cluster on AWS EC2 with modular Terrafor
 .
 ├── main.tf                      # Root module - wires everything together
 ├── variables.tf                 # Root variables
-├── outputs.tf                   # Root outputs with setup instructions
+├── outputs.tf                   # Root outputs
 ├── providers.tf                 # Provider and backend configuration
 ├── terraform.tfvars.example     # Example variable values
 ├── modules/
 │   ├── vpc/                     # VPC, subnets, IGW, NAT, route tables
-│   │   ├── main.tf
-│   │   ├── variables.tf
-│   │   └── outputs.tf
 │   ├── security-groups/         # Cluster, server, agent security groups
-│   │   ├── main.tf
-│   │   ├── variables.tf
-│   │   └── outputs.tf
 │   ├── iam/                     # IAM roles, policies, instance profiles
-│   │   ├── main.tf
-│   │   ├── variables.tf
-│   │   └── outputs.tf
-│   └── compute/                 # EC2 instances, key pairs
-│       ├── main.tf
-│       ├── variables.tf
-│       └── outputs.tf
+│   └── compute/                 # EC2 instances with templatefile user_data
 └── scripts/
-    ├── setup-rke2-server.sh     # Server node bootstrap script
-    ├── setup-rke2-agent.sh      # Agent node bootstrap script
+    ├── control-plane-init.sh    # Control plane bootstrap (templatefile)
+    ├── worker-init.sh           # Worker node bootstrap (templatefile)
     └── fetch-kubeconfig.sh      # Download kubeconfig locally
 ```
 
+## How It Works
+
+The cluster setup is **fully automated via user_data**:
+
+1. `terraform apply` creates all infrastructure (VPC, SGs, IAM, EC2)
+2. Control plane node boots and runs `control-plane-init.sh` via user_data
+3. Worker nodes boot and run `worker-init.sh` via user_data, joining the master automatically
+4. All variables (token, version, IPs) are injected via `templatefile()` — no manual SSH needed
+
+The RKE2 native cloud controller is disabled (`cloud-provider-name: external` + `disable-cloud-controller: true`) and this project deploys **AWS external CCM** automatically via server manifest AddOns.
+
+## Cilium + kube-proxy Replacement
+
+This cluster is configured to run **Cilium as the primary CNI** and replace kube-proxy with Cilium eBPF service handling:
+
+- Control plane `config.yaml` sets:
+  - `cni: cilium`
+  - `disable-kube-proxy: true`
+- Control plane writes `/var/lib/rancher/rke2/server/manifests/rke2-cilium-config.yaml` with:
+  - `kubeProxyReplacement: true`
+  - `k8sServiceHost: "localhost"`
+  - `k8sServicePort: "6443"`
+
+Worker nodes intentionally do **not** set server-only flags such as `cni` or `disable-kube-proxy`; they inherit cluster networking behavior from the server.
+
+For kube-proxy replacement mode, RKE2 recommends kernel `>= 5.8`.
+
+Networking note:
+- Inter-node traffic is allowed via the shared cluster security group, which covers Cilium-required node-to-node ports (for example ICMP health checks, TCP 4240, UDP 8472/51871).
+- Optional external NodePort ingress is controlled with `nodeport_access_cidrs` (TCP+UDP 30000-32767).
+
+## AWS Cloud Controller Manager
+
+AWS CCM is deployed automatically during control-plane bootstrap using RKE2 manifest AddOns in:
+- `/var/lib/rancher/rke2/server/manifests/aws-cloud-controller-manager-chart.yaml`
+- `/var/lib/rancher/rke2/server/manifests/aws-cloud-controller-manager-config.yaml`
+
+Default behavior:
+- `aws_ccm_enabled = true`
+- `aws_ccm_version = "v1.34.0"` (for your current `rke2_version` in Kubernetes `v1.34.x`)
+- Uses Helm chart `aws-cloud-controller-manager` from `https://kubernetes.github.io/cloud-provider-aws`
+- Uses args:
+  - `--configure-cloud-routes=false`
+  - `--v=2`
+  - `--cloud-provider=aws`
+
+Verify after bootstrap:
+```bash
+kubectl -n kube-system get ds aws-cloud-controller-manager
+kubectl get nodes -o custom-columns=NAME:.metadata.name,TAINTS:.spec.taints
+```
+
 ## IAM Policies Included
-The IAM module creates instance profiles with policies ready for:
 
 | Component | Role | Source |
 |---|---|---|
-| **AWS Cloud Controller Manager** | Server (control plane policy) | [cloud-provider-aws docs](https://github.com/kubernetes/cloud-provider-aws/blob/master/docs/prerequisites.md) |
-| **AWS Cloud Controller Manager** | Agent (node policy) | [cloud-provider-aws docs](https://github.com/kubernetes/cloud-provider-aws/blob/master/docs/prerequisites.md) |
-| **AWS Load Balancer Controller** | Server | [kubernetes-sigs/aws-load-balancer-controller](https://raw.githubusercontent.com/kubernetes-sigs/aws-load-balancer-controller/main/docs/install/iam_policy.json) |
-| **ECR Access** | Agent | Allows pulling images from ECR |
+| **AWS Cloud Controller Manager** | Control Plane | [cloud-provider-aws prerequisites](https://cloud-provider-aws.sigs.k8s.io/prerequisites/) |
+| **AWS Cloud Controller Manager** | Worker (node policy) | [cloud-provider-aws prerequisites](https://cloud-provider-aws.sigs.k8s.io/prerequisites/) |
+| **AWS Load Balancer Controller** | Control Plane | [kubernetes-sigs/aws-load-balancer-controller](https://raw.githubusercontent.com/kubernetes-sigs/aws-load-balancer-controller/main/docs/install/iam_policy.json) |
+| **ECR Access** | Worker | Allows pulling images from ECR |
 
 ## Prerequisites
 
@@ -76,115 +113,68 @@ The IAM module creates instance profiles with policies ready for:
 ## Quick Start
 
 ### 1. Configure Variables
-
 ```bash
 cp terraform.tfvars.example terraform.tfvars
 # Edit terraform.tfvars with your values
 ```
 
 ### 2. Deploy Infrastructure
-
 ```bash
 terraform init
 terraform plan
 terraform apply
 ```
 
-### 3. Setup RKE2 on Nodes
+That's it! The cluster bootstraps automatically via user_data. No SSH required.
 
-After `terraform apply`, copy the scripts to all server nodes:
-
+### 3. Get Kubeconfig Locally
 ```bash
-# Get the IPs and token
-SERVER_IPS=$(terraform output -json server_public_ips | jq -r '.[]')
-TOKEN=$(terraform output -raw rke2_token)
-FIRST_SERVER_PRIVATE_IP=$(terraform output -json server_private_ips | jq -r '.[0]')
-FIRST_SERVER_PUBLIC_IP=$(terraform output -json server_public_ips | jq -r '.[0]')
-# Copy script to all servers
-for ip in $SERVER_IPS; do
-  scp -o StrictHostKeyChecking=no -i ~/.ssh/id_rsa scripts/setup-rke2-server.sh ubuntu@$ip:~/
-done
-```
-
-#### Initialize the first server:
-
-```bash
-ssh -i ~/.ssh/id_rsa ubuntu@$FIRST_SERVER_PUBLIC_IP
-sudo ./setup-rke2-server.sh \
-  --token "$TOKEN" \
-  --type first-server \
-  --tls-san "$FIRST_SERVER_PUBLIC_IP" \
-  --cluster-name rke2-cluster
-```
-
-#### Join additional servers (run on each remaining server):
-
-```bash
-sudo ./setup-rke2-server.sh \
-  --token "$TOKEN" \
-  --type server \
-  --server "https://$FIRST_SERVER_PRIVATE_IP:9345" \
-  --tls-san "$FIRST_SERVER_PUBLIC_IP" \
-  --cluster-name rke2-cluster
-```
-
-### 4. Get Kubeconfig Locally
-
-```bash
-./scripts/fetch-kubeconfig.sh $FIRST_SERVER_PUBLIC_IP ~/.ssh/id_rsa ./kubeconfig.yaml
+# Wait ~3-5 minutes for the control plane to initialize, then:
+CONTROL_PLANE_IP=$(terraform output -raw control_plane_public_ip)
+./scripts/fetch-kubeconfig.sh $CONTROL_PLANE_IP ~/.ssh/id_rsa ./kubeconfig.yaml
 export KUBECONFIG=./kubeconfig.yaml
 kubectl get nodes
 ```
 
-## Enabling AWS Cloud Provider (Future)
+### 4. Check Init Logs (if needed)
+```bash
+ssh -i ~/.ssh/id_rsa ubuntu@$CONTROL_PLANE_IP
+sudo cat /var/log/rke2-init.log
+```
 
-When ready to deploy the AWS Cloud Controller Manager:
-1. Re-run the server setup scripts with `--cloud-provider` flag:
-   ```bash
-   sudo ./setup-rke2-server.sh \
-     --token "$TOKEN" \
-     --type first-server \
-     --tls-san "$PUBLIC_IP" \
-     --cluster-name rke2-cluster \
-     --cloud-provider
-   ```
+## Scaling Workers
 
-2. Deploy the AWS Cloud Controller Manager as a DaemonSet on the cluster.
-   The IAM instance profiles already have all the required permissions.
+Change `worker_count` in your `terraform.tfvars` and re-apply:
+```hcl
+worker_count = 4  # scale from 2 to 4 workers
+```
+```bash
+terraform apply
+```
+
+## AWS CCM Tuning
+
+You can tune or disable AWS CCM in `terraform.tfvars`:
+```hcl
+aws_ccm_enabled = true
+aws_ccm_version = "v1.34.0"
+```
 
 ## Enabling AWS Load Balancer Controller (Future)
 
-The server IAM role already includes the full AWS Load Balancer Controller policy.
-When ready:
-1. Install cert-manager (prerequsite for the LB controller)
-2. Deploy the AWS Load Balancer Controller via Helm
-3. The subnets are already tagged with:
-   - `kubernetes.io/role/elb=1` (public subnets)
-   - `kubernetes.io/role/internal-elb=1` (private subnets)
+The control plane IAM role already includes the full AWS LB Controller policy. Subnets are already tagged:
+- `kubernetes.io/role/elb=1` (public subnets)
+- `kubernetes.io/role/internal-elb=1` (private subnets)
 
-## Customization
+Just install cert-manager + deploy the AWS LB Controller via Helm.
 
-### Adding Worker Nodes
-
-Set `agent_count > 0` in your `terraform.tfvars`, then use `setup-rke2-agent.sh`:
-```bash
-sudo ./setup-rke2-agent.sh \
-  --token "$TOKEN" \
-  --server "https://$FIRST_SERVER_PRIVATE_IP:9345" \
-  --cluster-name rke2-cluster
-```
-
-### Restricting Access
-
-In production, restrict SSH and API access CIDRs:
-
+## Restricting Access (Production)
 ```hcl
 ssh_access_cidrs = ["<YOUR_IP>/32"]
 api_access_cidrs = ["<YOUR_IP>/32"]
 ```
 
 ## Cleanup
-
 ```bash
 terraform destroy
 ```
