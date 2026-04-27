@@ -7,6 +7,7 @@
 # CNI:        Cilium (replaces default Canal)
 # kube-proxy: Disabled (Cilium eBPF kube-proxy replacement)
 # CCM:        AWS external cloud-controller-manager (via Helm AddOn)
+# Ingress:    Native RKE2 Traefik with AWS NLB annotations
 ################################################################################
 set -euo pipefail
 
@@ -98,6 +99,9 @@ cni: cilium
 disable-kube-proxy: true
 cloud-provider-name: external
 disable-cloud-controller: true
+ingress-controller: traefik
+disable:
+  - rke2-ingress-nginx
 node-label:
   - "cluster-name=${cluster_name}"
 kubelet-arg:
@@ -137,7 +141,7 @@ EOF
 echo "[INFO] Cilium HelmChartConfig written"
 
 # -------------------------------------------------------------------
-# Step 5: Write AWS CCM Helm AddOns (optional)
+# Step 5: Write AWS CCM Helm AddOns
 # Ref:
 # - https://cloud-provider-aws.sigs.k8s.io/getting_started/
 # - https://cloud-provider-aws.sigs.k8s.io/prerequisites/
@@ -196,7 +200,35 @@ echo "[INFO] AWS CCM deployment is disabled (aws_ccm_enabled=false)"
 %{ endif ~}
 
 # -------------------------------------------------------------------
-# Step 6: Install RKE2 Server
+# Step 6: Configure Native Traefik Ingress Controller
+# -------------------------------------------------------------------
+echo "[INFO] Writing native Traefik HelmChartConfig..."
+
+cat > /var/lib/rancher/rke2/server/manifests/rke2-traefik-config.yaml <<'EOF'
+---
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: rke2-traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    service:
+      type: LoadBalancer
+      annotations:
+        # Instructs the AWS CCM to provision a Network Load Balancer (NLB)
+        service.beta.kubernetes.io/aws-load-balancer-type: "nlb"
+        # Set to 'internal' if you want a private load balancer
+        service.beta.kubernetes.io/aws-load-balancer-scheme: "internet-facing"
+    # Automatically redirect HTTP to HTTPS at the ingress level
+    ports:
+      web:
+        redirectTo:
+          port: websecure
+EOF
+
+# -------------------------------------------------------------------
+# Step 7: Install RKE2 Server
 # -------------------------------------------------------------------
 echo "[INFO] Installing RKE2 server..."
 
@@ -209,7 +241,7 @@ curl -sfL https://get.rke2.io | sh -
 echo "[OK] RKE2 server installed"
 
 # -------------------------------------------------------------------
-# Step 7: Enable and Start RKE2 Server
+# Step 8: Enable and Start RKE2 Server
 # -------------------------------------------------------------------
 echo "[INFO] Enabling and starting RKE2 server..."
 
@@ -217,7 +249,7 @@ systemctl enable rke2-server.service
 systemctl start rke2-server.service
 
 # -------------------------------------------------------------------
-# Step 8: Wait for node to be ready
+# Step 9: Wait for node to be ready
 # -------------------------------------------------------------------
 echo "[INFO] Waiting for RKE2 to initialize (this may take 2-5 minutes)..."
 
@@ -241,7 +273,7 @@ for i in $(seq 1 60); do
 done
 
 # -------------------------------------------------------------------
-# Step 9: Setup kubectl access
+# Step 10: Setup kubectl access
 # -------------------------------------------------------------------
 echo "[INFO] Setting up kubectl access..."
 
@@ -266,5 +298,4 @@ BASHEOF
 fi
 
 echo "[OK] kubectl configured"
-
 echo "========== RKE2 Control Plane Init Complete: $(date) =========="

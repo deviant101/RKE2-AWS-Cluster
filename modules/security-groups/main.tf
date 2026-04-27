@@ -53,8 +53,7 @@ resource "aws_security_group" "rke2_server" {
   description = "Security group for RKE2 server/control-plane nodes"
   vpc_id      = var.vpc_id
   tags = merge(var.tags, {
-    Name                                        = "${var.cluster_name}-server-sg"
-    "kubernetes.io/cluster/${var.cluster_name}" = "owned"
+    Name = "${var.cluster_name}-server-sg"
   })
   lifecycle {
     create_before_destroy = true
@@ -124,8 +123,7 @@ resource "aws_security_group" "rke2_agent" {
   description = "Security group for RKE2 agent/worker nodes"
   vpc_id      = var.vpc_id
   tags = merge(var.tags, {
-    Name                                        = "${var.cluster_name}-agent-sg"
-    "kubernetes.io/cluster/${var.cluster_name}" = "owned"
+    Name = "${var.cluster_name}-agent-sg"
   })
   lifecycle {
     create_before_destroy = true
