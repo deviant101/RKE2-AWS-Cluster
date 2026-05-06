@@ -60,7 +60,8 @@ apt-get install -y \
   jq \
   net-tools \
   nfs-common \
-  open-iscsi
+  open-iscsi \
+  nvme-cli
 
 # Enable and start iscsid (required for Longhorn and some CSI drivers)
 systemctl enable iscsid

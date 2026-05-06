@@ -62,7 +62,8 @@ apt-get install -y \
   jq \
   net-tools \
   nfs-common \
-  open-iscsi
+  open-iscsi \
+  nvme-cli
 
 # Enable and start iscsid (required for Longhorn and some CSI drivers)
 systemctl enable iscsid
@@ -198,6 +199,72 @@ echo "[INFO] AWS CCM Helm AddOns written (image tag: ${aws_ccm_version})"
 %{ else ~}
 echo "[INFO] AWS CCM deployment is disabled (aws_ccm_enabled=false)"
 %{ endif ~}
+
+# -------------------------------------------------------------------
+# Step 5.5: Write AWS EBS CSI Driver Helm AddOns
+# Ref:
+# - https://github.com/kubernetes-sigs/aws-ebs-csi-driver/blob/master/docs/install.md
+# - https://docs.aws.amazon.com/eks/latest/userguide/ebs-csi.html (IAM policy reference)
+#
+# This installs the CSI driver so `StorageClass` using `ebs.csi.aws.com` can
+# dynamically provision EBS volumes.
+# -------------------------------------------------------------------
+echo "[INFO] Writing AWS EBS CSI Driver Helm AddOns..."
+
+cat > /var/lib/rancher/rke2/server/manifests/aws-ebs-csi-driver-chart.yaml <<'EOF'
+---
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: aws-ebs-csi-driver
+  namespace: kube-system
+spec:
+  bootstrap: true
+  repo: https://kubernetes-sigs.github.io/aws-ebs-csi-driver
+  chart: aws-ebs-csi-driver
+  targetNamespace: kube-system
+EOF
+
+cat > /var/lib/rancher/rke2/server/manifests/aws-ebs-csi-driver-config.yaml <<'EOF'
+---
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: aws-ebs-csi-driver
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    node:
+      enableWindows: false
+    controller:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: DoesNotExist
+                  - key: node-role.kubernetes.io/master
+                    operator: DoesNotExist
+EOF
+
+# cat > /var/lib/rancher/rke2/server/manifests/storageclass-ebs-gp3.yaml <<'EOF'
+# ---
+# apiVersion: storage.k8s.io/v1
+# kind: StorageClass
+# metadata:
+#   name: ebs-gp3
+# provisioner: ebs.csi.aws.com
+# volumeBindingMode: WaitForFirstConsumer
+# reclaimPolicy: Delete
+# allowVolumeExpansion: true
+# parameters:
+#   type: gp3
+#   encrypted: "true"
+#   csi.storage.k8s.io/fstype: ext4
+# EOF
+
+# echo "[INFO] AWS EBS CSI Driver Helm AddOns written"
 
 # -------------------------------------------------------------------
 # Step 6: Configure Native Traefik Ingress Controller
