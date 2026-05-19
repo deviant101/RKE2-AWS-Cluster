@@ -31,8 +31,8 @@ output "public_subnet_ids" {
 # Control Plane
 # -------------------------------------------------------------------
 output "control_plane_public_ip" {
-  description = "Public IP of the RKE2 control plane node"
-  value       = module.compute.control_plane_public_ip
+  description = "Elastic IP of the RKE2 control plane node"
+  value       = aws_eip.control_plane.public_ip
 }
 output "control_plane_private_ip" {
   description = "Private IP of the RKE2 control plane node"
@@ -76,7 +76,7 @@ output "worker_role_arn" {
 # -------------------------------------------------------------------
 output "ssh_command_control_plane" {
   description = "SSH command to connect to the control plane node"
-  value       = "ssh -i ${var.ssh_public_key_path} ubuntu@${module.compute.control_plane_public_ip}"
+  value       = "ssh -i ${var.ssh_public_key_path} ubuntu@${aws_eip.control_plane.public_ip}"
 }
 
 # -------------------------------------------------------------------
@@ -84,5 +84,5 @@ output "ssh_command_control_plane" {
 # -------------------------------------------------------------------
 output "fetch_kubeconfig" {
   description = "Command to fetch kubeconfig locally"
-  value       = "./scripts/fetch-kubeconfig.sh ${module.compute.control_plane_public_ip} ${var.ssh_public_key_path} ./kubeconfig.yaml"
+  value       = "./scripts/fetch-kubeconfig.sh ${aws_eip.control_plane.public_ip} ${var.ssh_public_key_path} ./kubeconfig.yaml"
 }

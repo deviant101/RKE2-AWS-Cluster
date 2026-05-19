@@ -29,6 +29,11 @@ variable "worker_subnet_ids" {
   description = "List of subnet IDs to distribute worker nodes across"
   type        = list(string)
 }
+variable "control_plane_public_ip" {
+  description = "Stable public IP to inject into the control plane RKE2 config (for TLS SAN)"
+  type        = string
+  default     = ""
+}
 variable "server_security_group_ids" {
   description = "Security group IDs for the control plane node"
   type        = list(string)

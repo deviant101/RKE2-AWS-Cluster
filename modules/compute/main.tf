@@ -47,6 +47,7 @@ resource "aws_instance" "control_plane" {
     rke2_version    = var.rke2_version
     rke2_token      = var.rke2_token
     cluster_name    = var.cluster_name
+    control_plane_public_ip = var.control_plane_public_ip
     tls_san         = var.tls_san
     aws_ccm_enabled = var.aws_ccm_enabled
     aws_ccm_version = var.aws_ccm_version

@@ -75,6 +75,16 @@ module "iam" {
 }
 
 # -------------------------------------------------------------------
+# Control Plane Elastic IP (stable API endpoint)
+# -------------------------------------------------------------------
+resource "aws_eip" "control_plane" {
+  domain = "vpc"
+  tags = merge(local.common_tags, {
+    Name = "${var.cluster_name}-control-plane-eip"
+  })
+}
+
+# -------------------------------------------------------------------
 # Compute Module
 # -------------------------------------------------------------------
 module "compute" {
@@ -105,6 +115,9 @@ module "compute" {
   server_subnet_id  = module.vpc.public_subnet_ids[0]
   worker_subnet_ids = slice(module.vpc.public_subnet_ids, 1, 3)
 
+  # Control plane stable public IP
+  control_plane_public_ip = aws_eip.control_plane.public_ip
+
   # RKE2 configuration (passed to templatefile in user_data)
   rke2_version    = var.rke2_version
   rke2_token      = local.rke2_token
@@ -115,4 +128,12 @@ module "compute" {
   # SSH
   ssh_public_key = file(pathexpand(var.ssh_public_key_path))
   tags           = local.common_tags
+}
+
+# -------------------------------------------------------------------
+# Associate Elastic IP to Control Plane
+# -------------------------------------------------------------------
+resource "aws_eip_association" "control_plane" {
+  allocation_id = aws_eip.control_plane.id
+  instance_id   = module.compute.control_plane_instance_id
 }
