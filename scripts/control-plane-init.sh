@@ -84,6 +84,11 @@ INSTANCE_ID=$(curl -s -H "X-aws-ec2-metadata-token: $IMDS_TOKEN" http://169.254.
 AZ=$(curl -s -H "X-aws-ec2-metadata-token: $IMDS_TOKEN" http://169.254.169.254/latest/meta-data/placement/availability-zone)
 PROVIDER_ID="aws:///$AZ/$INSTANCE_ID"
 
+CONTROL_PLANE_EIP="${control_plane_public_ip}"
+if [[ -n "$CONTROL_PLANE_EIP" ]]; then
+  PUBLIC_IP="$CONTROL_PLANE_EIP"
+fi
+
 echo "[INFO] Private IP: $PRIVATE_IP"
 echo "[INFO] Public IP:  $PUBLIC_IP"
 echo "[INFO] ProviderID: $PROVIDER_ID"
@@ -131,7 +136,7 @@ metadata:
 spec:
   valuesContent: |-
     kubeProxyReplacement: true
-    k8sServiceHost: "localhost"
+    k8sServiceHost: "$PRIVATE_IP"
     k8sServicePort: "6443"
     hubble:
       enabled: true

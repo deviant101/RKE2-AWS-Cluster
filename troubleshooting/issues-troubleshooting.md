@@ -190,3 +190,63 @@ Updated `control-plane-init.sh` to generate:
 - `aws-cloud-controller-manager-config.yaml` with explicit `tolerations`, `nodeSelector`, and CCM args
 
 Result: installer job schedules, AWS CCM DaemonSet is created, and node uninitialized taints are cleared without manual `kubectl taint` commands.
+
+
+# Issue # 06
+
+## Scenario
+
+AWS EBS CSI Driver controller pods were restarting / failing readiness, so PVC provisioning would not work.
+
+## Error
+
+EBS CSI controller logs showed DNS failures when trying to call EC2 APIs (startup dry-run health check):
+
+```
+Failed health check (verify network connection and IAM credentials): dry-run EC2 API call failed:
+Post "https://ec2.<region>.amazonaws.com/": dial tcp: lookup ec2.<region>.amazonaws.com on 10.43.0.10:53:
+dial udp 10.43.0.10:53: connect: operation not permitted
+```
+
+## Root Cause
+
+This was not an IAM policy issue.
+
+Cluster networking/service routing was misconfigured:
+
+- kube-proxy was disabled (`disable-kube-proxy: true`)
+- Cilium was running in kube-proxy replacement mode (`kubeProxyReplacement: true`)
+- but Cilium was configured with `k8sServiceHost: "localhost"`
+
+With kube-proxy removed, that `k8sServiceHost` value can break service routing on worker nodes (including the CoreDNS Service IP `10.43.0.10`), which prevents pods from resolving AWS endpoints.
+
+## Solution
+
+1. Fix Cilium config so it points to the real Kubernetes API server IP (control-plane private IP), not localhost.
+2. Restart Cilium so the change is applied.
+3. Verify DNS from a worker pod (e.g. `nslookup ec2.<region>.amazonaws.com 10.43.0.10`).
+
+## Fix
+
+Cluster-side (immediate fix):
+
+- Update `helmchartconfig/rke2-cilium` values:
+
+  - `k8sServiceHost: "<control-plane-private-ip>"`
+  - `k8sServicePort: "6443"`
+
+- Restart Cilium:
+
+  ```
+  kubectl -n kube-system rollout restart ds/cilium
+  ```
+
+Repo-side (permanent fix for new clusters / rebuilds):
+
+- Updated `control-plane-init.sh` to set:
+
+  - `k8sServiceHost: "$PRIVATE_IP"`
+
+- Re-enabled the `ebs-gp3` StorageClass manifest generation (the cluster had no StorageClass initially).
+
+Result: DNS to CoreDNS works from worker pods, EBS CSI controller passes its EC2 dry-run health check, and the `ebs-gp3` StorageClass is available for dynamic provisioning.
